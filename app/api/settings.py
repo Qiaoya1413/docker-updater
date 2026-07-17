@@ -22,6 +22,10 @@ def get_settings(_user: str = Depends(require_user)):
         "telegram_bot_token_masked": masked,
         "telegram_chat_id": s.get("telegram.chat_id") or "",
         "prune_dangling": (s.get("prune_dangling") or "false").lower() == "true",
+        "upgrade_version_tags": (
+            s.get("upgrade_version_tags") or "true"
+        ).lower()
+        == "true",
     }
 
 
@@ -44,6 +48,11 @@ def put_settings(body: SettingsBody, user: str = Depends(require_user)):
     if body.prune_dangling is not None:
         db.set_setting(
             "prune_dangling", "true" if body.prune_dangling else "false"
+        )
+    if body.upgrade_version_tags is not None:
+        db.set_setting(
+            "upgrade_version_tags",
+            "true" if body.upgrade_version_tags else "false",
         )
     if body.new_password:
         if len(body.new_password) < 6:

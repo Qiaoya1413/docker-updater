@@ -274,6 +274,7 @@ async function loadSettings() {
     ? `当前 Token: ${s.telegram_bot_token_masked}`
     : "尚未配置 Token";
   $("#set-prune").checked = !!s.prune_dangling;
+  $("#set-upgrade-tags").checked = s.upgrade_version_tags !== false;
   $("#set-pass").value = "";
 }
 
@@ -285,6 +286,7 @@ async function saveSettings() {
     telegram_enabled: $("#set-tg-enabled").checked,
     telegram_chat_id: $("#set-tg-chat").value,
     prune_dangling: $("#set-prune").checked,
+    upgrade_version_tags: $("#set-upgrade-tags").checked,
   };
   const token = $("#set-tg-token").value.trim();
   if (token) body.telegram_bot_token = token;

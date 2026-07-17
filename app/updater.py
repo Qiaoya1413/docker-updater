@@ -6,10 +6,34 @@ from typing import Any
 
 from app import db
 from app import docker_service
+from app import registry
 from app.docker_service import is_self_container
 from app.telegram import send_message
+from app.versioning import is_floating_tag, parse_image_ref, prefer_target_image
 
 log = logging.getLogger(__name__)
+
+
+def _upgrade_version_tags_enabled() -> bool:
+    return (db.get_setting("upgrade_version_tags") or "true").lower() == "true"
+
+
+def resolve_target_image(current_image: str) -> tuple[str, str]:
+    """Return (target_image, note). note explains version jump if any."""
+    repo, tag = parse_image_ref(current_image)
+    if not _upgrade_version_tags_enabled() or is_floating_tag(tag):
+        return current_image, ""
+    tags = registry.list_tags(current_image)
+    target = prefer_target_image(current_image, tags)
+    if target != current_image and target != f"{repo}:{tag}":
+        return target, f"version tag upgrade {tag} → {parse_image_ref(target)[1]}"
+    # prefer_target may normalize to repo:tag
+    if target != current_image:
+        # only meaningful if tag/repo changed
+        t_repo, t_tag = parse_image_ref(target)
+        if t_tag != tag:
+            return target, f"version tag upgrade {tag} → {t_tag}"
+    return current_image if ":" in current_image else f"{repo}:{tag}", ""
 
 
 def check_container(name: str, auto_update: bool = True) -> dict[str, Any]:
@@ -22,60 +46,74 @@ def check_container(name: str, auto_update: bool = True) -> dict[str, Any]:
         db.add_history(name, "", "", "", "failed", f"container not found: {e}")
         return {"name": name, "status": "failed", "message": str(e)}
 
-    image = docker_service._image_ref(c)
+    current_image = docker_service._image_ref(c)
     current_id = c.image.id
+
+    target_image, upgrade_note = resolve_target_image(current_image)
     try:
-        latest_id = docker_service.pull_image(image)
+        latest_id = docker_service.pull_image(target_image)
     except Exception as e:
-        db.set_check_cache(name, image, "pull_failed", current_id, "")
-        db.add_history(name, image, current_id, "", "failed", f"pull failed: {e}")
-        send_message(f"❌ Pull failed\nContainer: {name}\nImage: {image}\n{e}")
+        db.set_check_cache(name, current_image, "pull_failed", current_id, "")
+        db.add_history(
+            name, current_image, current_id, "", "failed", f"pull failed: {e}"
+        )
+        send_message(
+            f"❌ Pull failed\nContainer: {name}\nImage: {target_image}\n{e}"
+        )
         return {"name": name, "status": "failed", "message": str(e)}
 
-    if latest_id == current_id:
-        db.set_check_cache(name, image, "up_to_date", current_id, latest_id)
-        # Always record: "no history" made users think the check never ran.
+    same_image_ref = target_image == current_image or (
+        parse_image_ref(target_image) == parse_image_ref(current_image)
+    )
+    if latest_id == current_id and same_image_ref:
+        db.set_check_cache(name, current_image, "up_to_date", current_id, latest_id)
         db.add_history(
             name,
-            image,
+            current_image,
             current_id,
             latest_id,
             "up_to_date",
-            "image id unchanged after pull (same tag is already latest)",
+            "image id unchanged after pull (already latest for resolved target)",
         )
         return {
             "name": name,
             "status": "up_to_date",
-            "image": image,
+            "image": current_image,
+            "target_image": target_image,
             "old_id": current_id,
             "new_id": latest_id,
-            "message": "same image id after pull; tag has no newer digest",
+            "message": "already on latest resolved image",
         }
 
-    db.set_check_cache(name, image, "update_available", current_id, latest_id)
+    # Newer digest and/or newer version tag
+    db.set_check_cache(name, target_image, "update_available", current_id, latest_id)
     if not auto_update:
         return {
             "name": name,
             "status": "update_available",
-            "image": image,
+            "image": current_image,
+            "target_image": target_image,
             "old_id": current_id,
             "new_id": latest_id,
+            "message": upgrade_note or "new image available",
         }
 
-    result = docker_service.recreate_container(name)
+    result = docker_service.recreate_container(name, image=target_image)
     if result.get("success"):
+        msg = upgrade_note or f"updated to {target_image}"
         db.add_history(
             name,
-            image,
+            target_image,
             result.get("old_id", current_id),
             result.get("new_id", latest_id),
             "success",
-            "",
+            msg,
         )
         new_id = result.get("new_id", latest_id)
-        db.set_check_cache(name, image, "up_to_date", new_id, new_id)
+        db.set_check_cache(name, target_image, "up_to_date", new_id, new_id)
         send_message(
-            f"✅ Updated\nContainer: {name}\nImage: {image}\n"
+            f"✅ Updated\nContainer: {name}\n"
+            f"{current_image} → {target_image}\n"
             f"{str(result.get('old_id', ''))[:12]} → {str(new_id)[:12]}"
         )
         if (db.get_setting("prune_dangling") or "false").lower() == "true":
@@ -83,15 +121,25 @@ def check_container(name: str, auto_update: bool = True) -> dict[str, Any]:
                 docker_service.prune_dangling_images()
             except Exception as e:
                 log.warning("prune failed: %s", e)
-        return {"name": name, "status": "updated", "image": image}
+        return {
+            "name": name,
+            "status": "updated",
+            "image": target_image,
+            "from_image": current_image,
+            "message": msg,
+        }
 
     err = result.get("error", "unknown")
-    db.add_history(name, image, current_id, latest_id, "failed", err)
-    send_message(f"❌ Update failed\nContainer: {name}\nImage: {image}\n{err}")
+    db.add_history(name, target_image, current_id, latest_id, "failed", err)
+    send_message(
+        f"❌ Update failed\nContainer: {name}\nImage: {target_image}\n{err}"
+    )
     return {"name": name, "status": "failed", "message": err}
 
 
-def check_all(auto_update: bool = True, only_enabled: bool = True) -> list[dict[str, Any]]:
+def check_all(
+    auto_update: bool = True, only_enabled: bool = True
+) -> list[dict[str, Any]]:
     monitors = db.list_monitors()
     names = [m["name"] for m in monitors if m["enabled"] or not only_enabled]
     results = []

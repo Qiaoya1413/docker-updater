@@ -20,6 +20,8 @@ def test_check_container_up_to_date(tmp_data, monkeypatch):
         "app.updater.docker_service.pull_image", return_value="sha256:same"
     ), patch(
         "app.updater.docker_service._image_ref", return_value="nginx:latest"
+    ), patch(
+        "app.updater.resolve_target_image", return_value=("nginx:latest", "")
     ):
         c = gc.return_value
         c.image.id = "sha256:same"
@@ -38,6 +40,8 @@ def test_check_container_updates_when_new(tmp_data, monkeypatch):
     ), patch(
         "app.updater.docker_service._image_ref", return_value="nginx:latest"
     ), patch(
+        "app.updater.resolve_target_image", return_value=("nginx:latest", "")
+    ), patch(
         "app.updater.docker_service.recreate_container",
         return_value={
             "success": True,
@@ -51,4 +55,38 @@ def test_check_container_updates_when_new(tmp_data, monkeypatch):
         c.name = "nginx"
         result = updater.check_container("nginx", auto_update=True)
     assert result["status"] == "updated"
-    rec.assert_called_once_with("nginx")
+    rec.assert_called_once_with("nginx", image="nginx:latest")
+
+
+def test_check_container_version_tag_upgrade(tmp_data, monkeypatch):
+    _prep(tmp_data, monkeypatch)
+    from app import updater
+
+    importlib.reload(updater)
+    with patch("app.updater.docker_service.get_container") as gc, patch(
+        "app.updater.docker_service.pull_image", return_value="sha256:new"
+    ), patch(
+        "app.updater.docker_service._image_ref",
+        return_value="xia1307/cloud189-auto-save-pro:1.1.24",
+    ), patch(
+        "app.updater.resolve_target_image",
+        return_value=(
+            "xia1307/cloud189-auto-save-pro:1.1.25",
+            "version tag upgrade 1.1.24 → 1.1.25",
+        ),
+    ), patch(
+        "app.updater.docker_service.recreate_container",
+        return_value={
+            "success": True,
+            "old_id": "sha256:old",
+            "new_id": "sha256:new",
+            "image": "xia1307/cloud189-auto-save-pro:1.1.25",
+        },
+    ) as rec, patch("app.updater.send_message"):
+        c = gc.return_value
+        c.image.id = "sha256:old"
+        result = updater.check_container("cloud189pro", auto_update=True)
+    assert result["status"] == "updated"
+    rec.assert_called_once_with(
+        "cloud189pro", image="xia1307/cloud189-auto-save-pro:1.1.25"
+    )

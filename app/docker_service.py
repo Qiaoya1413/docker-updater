@@ -128,7 +128,7 @@ def _exposed_ports(config: dict) -> list[str] | None:
     return list(exposed.keys())
 
 
-def recreate_container(name: str) -> dict[str, Any]:
+def recreate_container(name: str, image: str | None = None) -> dict[str, Any]:
     if is_self_container(name):
         return {"success": False, "error": "refusing to update self container"}
 
@@ -137,7 +137,7 @@ def recreate_container(name: str) -> dict[str, Any]:
     attrs = old.attrs
     config = attrs["Config"]
     host_config = attrs["HostConfig"]
-    image = config.get("Image") or _image_ref(old)
+    image = image or config.get("Image") or _image_ref(old)
     old_image_id = old.image.id
     new_image_id = client.images.get(image).id
 

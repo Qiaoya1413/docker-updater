@@ -66,6 +66,7 @@ def init_db() -> None:
             "telegram.bot_token": "",
             "telegram.chat_id": "",
             "prune_dangling": "false",
+            "upgrade_version_tags": "true",
             "last_global_check": "",
         }
         for k, v in defaults.items():

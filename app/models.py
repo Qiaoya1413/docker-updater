@@ -30,4 +30,5 @@ class SettingsBody(BaseModel):
     telegram_bot_token: Optional[str] = None
     telegram_chat_id: Optional[str] = None
     prune_dangling: Optional[bool] = None
+    upgrade_version_tags: Optional[bool] = None
     new_password: Optional[str] = None
