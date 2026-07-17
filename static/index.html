@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Docker 自动更新</title>
+  <link rel="stylesheet" href="/static/css/app.css" />
+</head>
+<body>
+  <div id="toast-root"></div>
+
+  <div id="login-view" class="login-page hidden">
+    <div class="login-card">
+      <div class="login-brand">
+        <div class="logo-mark">DU</div>
+        <h1>Docker 自动更新</h1>
+        <p>管理本机容器 · 定时检测 · 自动升级</p>
+      </div>
+      <form id="login-form">
+        <label>用户名
+          <input id="login-user" type="text" autocomplete="username" required />
+        </label>
+        <label>密码
+          <input id="login-pass" type="password" autocomplete="current-password" required />
+        </label>
+        <button type="submit" class="btn btn-primary btn-block">登录</button>
+        <p id="login-error" class="error-text"></p>
+      </form>
+    </div>
+  </div>
+
+  <div id="app-view" class="app-shell hidden">
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <div class="logo-mark sm">DU</div>
+        <div>
+          <strong>Docker Updater</strong>
+          <span>端口 3009</span>
+        </div>
+      </div>
+      <nav>
+        <button data-page="dashboard" class="nav-item active">仪表盘</button>
+        <button data-page="containers" class="nav-item">容器</button>
+        <button data-page="history" class="nav-item">历史</button>
+        <button data-page="settings" class="nav-item">设置</button>
+      </nav>
+      <div class="sidebar-foot">
+        <span id="whoami"></span>
+        <button id="btn-logout" class="btn btn-ghost btn-sm">退出</button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <h2 id="page-title">仪表盘</h2>
+        <button id="btn-check-all" class="btn btn-primary">立即全局检查</button>
+      </header>
+
+      <section id="page-dashboard" class="page">
+        <div class="stat-grid">
+          <div class="stat-card"><span>容器总数</span><strong id="stat-total">—</strong></div>
+          <div class="stat-card"><span>运行中</span><strong id="stat-running">—</strong></div>
+          <div class="stat-card"><span>监控中</span><strong id="stat-monitored">—</strong></div>
+          <div class="stat-card warn"><span>待更新</span><strong id="stat-pending">—</strong></div>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h3>最近检查</h3>
+            <span id="last-check" class="muted">—</span>
+          </div>
+          <div id="dash-history" class="timeline"></div>
+        </div>
+      </section>
+
+      <section id="page-containers" class="page hidden">
+        <div class="card">
+          <div class="card-head">
+            <h3>本机容器</h3>
+            <button id="btn-refresh-containers" class="btn btn-ghost btn-sm">刷新</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>名称</th>
+                  <th>镜像</th>
+                  <th>状态</th>
+                  <th>更新</th>
+                  <th>监控</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="containers-body"></tbody>
+            </table>
+          </div>
+          <div id="containers-empty" class="empty hidden">暂无容器</div>
+        </div>
+      </section>
+
+      <section id="page-history" class="page hidden">
+        <div class="card">
+          <div class="card-head"><h3>更新历史</h3></div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>时间</th>
+                  <th>容器</th>
+                  <th>镜像</th>
+                  <th>结果</th>
+                  <th>详情</th>
+                </tr>
+              </thead>
+              <tbody id="history-body"></tbody>
+            </table>
+          </div>
+          <div id="history-empty" class="empty hidden">暂无历史记录</div>
+        </div>
+      </section>
+
+      <section id="page-settings" class="page hidden">
+        <div class="card">
+          <h3>调度</h3>
+          <div class="form-grid">
+            <label>模式
+              <select id="set-mode">
+                <option value="interval">每隔 N 小时</option>
+                <option value="cron">Cron 表达式</option>
+              </select>
+            </label>
+            <label>间隔小时
+              <input id="set-hours" type="number" min="1" max="168" />
+            </label>
+            <label>Cron
+              <input id="set-cron" type="text" placeholder="0 3 * * *" />
+            </label>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Telegram</h3>
+          <div class="form-grid">
+            <label class="check">
+              <input id="set-tg-enabled" type="checkbox" /> 启用通知
+            </label>
+            <label>Bot Token
+              <input id="set-tg-token" type="password" placeholder="留空则不修改" autocomplete="off" />
+            </label>
+            <label>Chat ID
+              <input id="set-tg-chat" type="text" />
+            </label>
+            <p id="tg-masked" class="muted"></p>
+          </div>
+        </div>
+        <div class="card">
+          <h3>其他</h3>
+          <label class="check">
+            <input id="set-prune" type="checkbox" /> 更新后清理悬空镜像
+          </label>
+          <label>新密码（可选）
+            <input id="set-pass" type="password" minlength="6" autocomplete="new-password" />
+          </label>
+          <button id="btn-save-settings" class="btn btn-primary">保存设置</button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="modal" class="modal hidden">
+    <div class="modal-card">
+      <h3 id="modal-title">确认</h3>
+      <p id="modal-text"></p>
+      <div class="modal-actions">
+        <button id="modal-cancel" class="btn btn-ghost">取消</button>
+        <button id="modal-ok" class="btn btn-danger">确认</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/js/app.js"></script>
+</body>
+</html>

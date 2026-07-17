@@ -1,0 +1,356 @@
+const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => [...document.querySelectorAll(sel)];
+
+const titles = {
+  dashboard: "仪表盘",
+  containers: "容器",
+  history: "历史",
+  settings: "设置",
+};
+
+let modalResolver = null;
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    credentials: "include",
+    headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
+    ...opts,
+  });
+  if (res.status === 401) {
+    showLogin();
+    throw new Error("unauthorized");
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const detail = data.detail;
+    const msg = typeof detail === "string" ? detail : res.statusText;
+    throw new Error(msg || "request failed");
+  }
+  return data;
+}
+
+function toast(msg, type = "ok") {
+  const el = document.createElement("div");
+  el.className = `toast ${type}`;
+  el.textContent = msg;
+  $("#toast-root").appendChild(el);
+  setTimeout(() => el.remove(), 3200);
+}
+
+function showLogin() {
+  $("#login-view").classList.remove("hidden");
+  $("#app-view").classList.add("hidden");
+}
+
+function showApp() {
+  $("#login-view").classList.add("hidden");
+  $("#app-view").classList.remove("hidden");
+}
+
+function confirmModal(title, text) {
+  $("#modal-title").textContent = title;
+  $("#modal-text").textContent = text;
+  $("#modal").classList.remove("hidden");
+  return new Promise((resolve) => {
+    modalResolver = resolve;
+  });
+}
+
+function closeModal(ok) {
+  $("#modal").classList.add("hidden");
+  if (modalResolver) modalResolver(ok);
+  modalResolver = null;
+}
+
+function badge(status) {
+  const s = (status || "unknown").toLowerCase();
+  const cls = [
+    "running",
+    "exited",
+    "created",
+    "update_available",
+    "up_to_date",
+    "success",
+    "failed",
+    "pull_failed",
+    "skipped",
+  ].includes(s)
+    ? s
+    : "unknown";
+  return `<span class="badge badge-${cls}">${status || "unknown"}</span>`;
+}
+
+function shortId(id) {
+  if (!id) return "—";
+  const s = String(id).replace("sha256:", "");
+  return s.slice(0, 12);
+}
+
+function fmtTime(ts) {
+  if (!ts) return "—";
+  try {
+    return new Date(ts).toLocaleString();
+  } catch {
+    return ts;
+  }
+}
+
+function switchPage(name) {
+  $$(".page").forEach((p) => p.classList.add("hidden"));
+  $(`#page-${name}`).classList.remove("hidden");
+  $$(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.page === name));
+  $("#page-title").textContent = titles[name] || name;
+  if (name === "dashboard") loadDashboard();
+  if (name === "containers") loadContainers();
+  if (name === "history") loadHistory();
+  if (name === "settings") loadSettings();
+}
+
+async function loadDashboard() {
+  const d = await api("/api/dashboard");
+  $("#stat-total").textContent = d.total;
+  $("#stat-running").textContent = d.running;
+  $("#stat-monitored").textContent = d.monitored;
+  $("#stat-pending").textContent = d.pending_updates;
+  $("#last-check").textContent = d.last_global_check
+    ? `上次全局检查：${fmtTime(d.last_global_check)}`
+    : "尚未全局检查";
+  const box = $("#dash-history");
+  if (!d.recent_history?.length) {
+    box.innerHTML = `<div class="empty">暂无更新记录</div>`;
+    return;
+  }
+  box.innerHTML = d.recent_history
+    .map(
+      (h) => `
+    <div class="timeline-item">
+      <span class="muted">${fmtTime(h.ts)}</span>
+      <span><strong>${h.container}</strong> · ${h.image || ""}</span>
+      ${badge(h.result)}
+    </div>`
+    )
+    .join("");
+}
+
+async function loadContainers() {
+  const data = await api("/api/containers");
+  const body = $("#containers-body");
+  const empty = $("#containers-empty");
+  if (!data.items?.length) {
+    body.innerHTML = "";
+    empty.classList.remove("hidden");
+    return;
+  }
+  empty.classList.add("hidden");
+  body.innerHTML = data.items
+    .map((c) => {
+      const monChecked = c.monitored && c.monitor_enabled ? "checked" : "";
+      const monDisabled = c.is_self ? "disabled" : "";
+      return `<tr>
+        <td><strong>${c.name}</strong>${c.is_self ? ' <span class="muted">(self)</span>' : ""}</td>
+        <td class="muted">${c.image || "—"}</td>
+        <td>${badge(c.status)}</td>
+        <td>${badge(c.update_status)}</td>
+        <td>
+          <label class="switch">
+            <input type="checkbox" data-monitor="${c.name}" ${monChecked} ${monDisabled} />
+            <span></span>
+          </label>
+        </td>
+        <td class="actions">
+          <button class="btn btn-ghost btn-xs" data-check="${c.name}" ${c.is_self ? "disabled" : ""}>检查</button>
+          <button class="btn btn-primary btn-xs" data-update="${c.name}" ${c.is_self ? "disabled" : ""}>更新</button>
+        </td>
+      </tr>`;
+    })
+    .join("");
+
+  body.querySelectorAll("[data-monitor]").forEach((el) => {
+    el.addEventListener("change", async () => {
+      const name = el.dataset.monitor;
+      try {
+        if (el.checked) {
+          await api("/api/monitors", {
+            method: "POST",
+            body: JSON.stringify({ name, enabled: true }),
+          });
+          toast(`已监控 ${name}`);
+        } else {
+          await api(`/api/monitors/${encodeURIComponent(name)}`, { method: "DELETE" });
+          toast(`已取消监控 ${name}`);
+        }
+      } catch (e) {
+        toast(e.message, "err");
+        el.checked = !el.checked;
+      }
+    });
+  });
+
+  body.querySelectorAll("[data-check]").forEach((el) => {
+    el.addEventListener("click", async () => {
+      const name = el.dataset.check;
+      el.disabled = true;
+      try {
+        const r = await api("/api/check", {
+          method: "POST",
+          body: JSON.stringify({ name, auto_update: false }),
+        });
+        toast(`${name}: ${r.status}`);
+        loadContainers();
+      } catch (e) {
+        toast(e.message, "err");
+      } finally {
+        el.disabled = false;
+      }
+    });
+  });
+
+  body.querySelectorAll("[data-update]").forEach((el) => {
+    el.addEventListener("click", async () => {
+      const name = el.dataset.update;
+      const ok = await confirmModal("确认更新", `将拉取最新镜像并重建容器「${name}」。数据卷会保留。`);
+      if (!ok) return;
+      el.disabled = true;
+      try {
+        const r = await api(`/api/update/${encodeURIComponent(name)}`, { method: "POST" });
+        toast(`${name}: ${r.status}`);
+        loadContainers();
+        loadDashboard();
+      } catch (e) {
+        toast(e.message, "err");
+      } finally {
+        el.disabled = false;
+      }
+    });
+  });
+}
+
+async function loadHistory() {
+  const data = await api("/api/history?limit=100");
+  const body = $("#history-body");
+  const empty = $("#history-empty");
+  if (!data.items?.length) {
+    body.innerHTML = "";
+    empty.classList.remove("hidden");
+    return;
+  }
+  empty.classList.add("hidden");
+  body.innerHTML = data.items
+    .map(
+      (h) => `<tr>
+      <td class="muted">${fmtTime(h.ts)}</td>
+      <td>${h.container}</td>
+      <td class="muted">${h.image || "—"}</td>
+      <td>${badge(h.result)}</td>
+      <td class="muted">${h.message || `${shortId(h.old_id)} → ${shortId(h.new_id)}`}</td>
+    </tr>`
+    )
+    .join("");
+}
+
+async function loadSettings() {
+  const s = await api("/api/settings");
+  $("#set-mode").value = s.schedule_mode || "interval";
+  $("#set-hours").value = s.interval_hours || 6;
+  $("#set-cron").value = s.cron || "0 3 * * *";
+  $("#set-tg-enabled").checked = !!s.telegram_enabled;
+  $("#set-tg-chat").value = s.telegram_chat_id || "";
+  $("#set-tg-token").value = "";
+  $("#tg-masked").textContent = s.telegram_bot_token_masked
+    ? `当前 Token: ${s.telegram_bot_token_masked}`
+    : "尚未配置 Token";
+  $("#set-prune").checked = !!s.prune_dangling;
+  $("#set-pass").value = "";
+}
+
+async function saveSettings() {
+  const body = {
+    schedule_mode: $("#set-mode").value,
+    interval_hours: Number($("#set-hours").value || 6),
+    cron: $("#set-cron").value,
+    telegram_enabled: $("#set-tg-enabled").checked,
+    telegram_chat_id: $("#set-tg-chat").value,
+    prune_dangling: $("#set-prune").checked,
+  };
+  const token = $("#set-tg-token").value.trim();
+  if (token) body.telegram_bot_token = token;
+  const pass = $("#set-pass").value;
+  if (pass) body.new_password = pass;
+  await api("/api/settings", { method: "PUT", body: JSON.stringify(body) });
+  toast("设置已保存");
+  loadSettings();
+}
+
+async function boot() {
+  $("#login-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    $("#login-error").textContent = "";
+    try {
+      await api("/api/login", {
+        method: "POST",
+        body: JSON.stringify({
+          username: $("#login-user").value,
+          password: $("#login-pass").value,
+        }),
+      });
+      await afterLogin();
+    } catch (err) {
+      $("#login-error").textContent = "用户名或密码错误";
+    }
+  });
+
+  $("#btn-logout").addEventListener("click", async () => {
+    await api("/api/logout", { method: "POST" });
+    showLogin();
+  });
+
+  $$(".nav-item").forEach((b) =>
+    b.addEventListener("click", () => switchPage(b.dataset.page))
+  );
+  $("#btn-check-all").addEventListener("click", async () => {
+    const btn = $("#btn-check-all");
+    btn.disabled = true;
+    try {
+      await api("/api/check", {
+        method: "POST",
+        body: JSON.stringify({ auto_update: true }),
+      });
+      toast("全局检查完成");
+      loadDashboard();
+      loadContainers();
+    } catch (e) {
+      toast(e.message, "err");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  $("#btn-refresh-containers").addEventListener("click", () => loadContainers());
+  $("#btn-save-settings").addEventListener("click", async () => {
+    try {
+      await saveSettings();
+    } catch (e) {
+      toast(e.message, "err");
+    }
+  });
+  $("#modal-cancel").addEventListener("click", () => closeModal(false));
+  $("#modal-ok").addEventListener("click", () => closeModal(true));
+
+  try {
+    const me = await api("/api/me");
+    $("#whoami").textContent = me.username;
+    showApp();
+    switchPage("dashboard");
+  } catch {
+    showLogin();
+  }
+}
+
+async function afterLogin() {
+  const me = await api("/api/me");
+  $("#whoami").textContent = me.username;
+  showApp();
+  switchPage("dashboard");
+  toast("登录成功");
+}
+
+boot();

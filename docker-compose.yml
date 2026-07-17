@@ -1,0 +1,18 @@
+services:
+  docker-updater:
+    build: .
+    container_name: docker-updater
+    ports:
+      - "3009:3009"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - updater-data:/data
+    environment:
+      - ADMIN_USER=admin
+      - ADMIN_PASSWORD=change-me
+      - TZ=Asia/Shanghai
+      - SELF_CONTAINER_NAME=docker-updater
+    restart: unless-stopped
+
+volumes:
+  updater-data:
