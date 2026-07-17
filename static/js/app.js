@@ -195,8 +195,14 @@ async function loadContainers() {
           method: "POST",
           body: JSON.stringify({ name, auto_update: false }),
         });
-        toast(`${name}: ${r.status}`);
+        toast(
+          r.status === "up_to_date"
+            ? `${name}: 已是最新（同 tag 镜像 ID 未变）`
+            : `${name}: ${r.status}${r.message ? " - " + r.message : ""}`,
+          r.status === "failed" ? "err" : "ok"
+        );
         loadContainers();
+        loadHistory();
       } catch (e) {
         toast(e.message, "err");
       } finally {
@@ -213,9 +219,17 @@ async function loadContainers() {
       el.disabled = true;
       try {
         const r = await api(`/api/update/${encodeURIComponent(name)}`, { method: "POST" });
-        toast(`${name}: ${r.status}`);
+        toast(
+          r.status === "up_to_date"
+            ? `${name}: 已是最新（同 tag 无新 digest，未重建）`
+            : r.status === "updated"
+              ? `${name}: 更新成功`
+              : `${name}: ${r.status}${r.message ? " - " + r.message : ""}`,
+          r.status === "failed" ? "err" : "ok"
+        );
         loadContainers();
         loadDashboard();
+        loadHistory();
       } catch (e) {
         toast(e.message, "err");
       } finally {

@@ -34,7 +34,23 @@ def check_container(name: str, auto_update: bool = True) -> dict[str, Any]:
 
     if latest_id == current_id:
         db.set_check_cache(name, image, "up_to_date", current_id, latest_id)
-        return {"name": name, "status": "up_to_date", "image": image}
+        # Always record: "no history" made users think the check never ran.
+        db.add_history(
+            name,
+            image,
+            current_id,
+            latest_id,
+            "up_to_date",
+            "image id unchanged after pull (same tag is already latest)",
+        )
+        return {
+            "name": name,
+            "status": "up_to_date",
+            "image": image,
+            "old_id": current_id,
+            "new_id": latest_id,
+            "message": "same image id after pull; tag has no newer digest",
+        }
 
     db.set_check_cache(name, image, "update_available", current_id, latest_id)
     if not auto_update:
