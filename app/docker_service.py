@@ -67,6 +67,7 @@ def image_id(image: str) -> str:
 
 
 def build_host_config_kwargs(host_config: dict) -> dict[str, Any]:
+    """Args for client.api.create_host_config (not containers.create)."""
     kwargs: dict[str, Any] = {}
     if host_config.get("Binds"):
         kwargs["binds"] = host_config["Binds"]
@@ -89,7 +90,42 @@ def build_host_config_kwargs(host_config: dict) -> dict[str, Any]:
         kwargs["dns"] = host_config["Dns"]
     if host_config.get("NetworkMode") == "host":
         kwargs["network_mode"] = "host"
+    if host_config.get("Runtime"):
+        kwargs["runtime"] = host_config["Runtime"]
+    if host_config.get("ShmSize"):
+        kwargs["shm_size"] = host_config["ShmSize"]
+    if host_config.get("NanoCpus"):
+        kwargs["nano_cpus"] = host_config["NanoCpus"]
+    if host_config.get("Memory"):
+        kwargs["mem_limit"] = host_config["Memory"]
+    if host_config.get("MemorySwap") is not None:
+        kwargs["memswap_limit"] = host_config["MemorySwap"]
+    if host_config.get("CpuShares"):
+        kwargs["cpu_shares"] = host_config["CpuShares"]
+    if host_config.get("PidMode"):
+        kwargs["pid_mode"] = host_config["PidMode"]
+    if host_config.get("IpcMode"):
+        kwargs["ipc_mode"] = host_config["IpcMode"]
+    if host_config.get("Sysctls"):
+        kwargs["sysctls"] = host_config["Sysctls"]
+    if host_config.get("SecurityOpt"):
+        kwargs["security_opt"] = host_config["SecurityOpt"]
+    if host_config.get("GroupAdd"):
+        kwargs["group_add"] = host_config["GroupAdd"]
+    if host_config.get("Ulimits"):
+        kwargs["ulimits"] = host_config["Ulimits"]
+    if host_config.get("LogConfig"):
+        lc = host_config["LogConfig"]
+        if lc.get("Type"):
+            kwargs["log_config"] = {"type": lc["Type"], "config": lc.get("Config") or {}}
     return kwargs
+
+
+def _exposed_ports(config: dict) -> list[str] | None:
+    exposed = config.get("ExposedPorts") or {}
+    if not exposed:
+        return None
+    return list(exposed.keys())
 
 
 def recreate_container(name: str) -> dict[str, Any]:
@@ -118,6 +154,13 @@ def recreate_container(name: str) -> dict[str, Any]:
     old.stop(timeout=30)
     old.rename(backup_name)
 
+    hc_kwargs = build_host_config_kwargs(host_config)
+    # custom network: prefer network= on create; avoid forcing bridge network_mode
+    if primary_network and primary_network not in ("bridge", "host", "none"):
+        hc_kwargs.pop("network_mode", None)
+
+    host_cfg = client.api.create_host_config(**hc_kwargs)
+
     create_kwargs: dict[str, Any] = {
         "image": image,
         "name": name,
@@ -127,32 +170,38 @@ def recreate_container(name: str) -> dict[str, Any]:
         "working_dir": config.get("WorkingDir") or None,
         "user": config.get("User") or None,
         "labels": config.get("Labels") or {},
-        "detach": True,
+        "host_config": host_cfg,
     }
-    create_kwargs.update(build_host_config_kwargs(host_config))
+    ports = _exposed_ports(config)
+    if ports:
+        create_kwargs["ports"] = ports
 
     if primary_network and primary_network not in ("bridge", "host", "none"):
-        create_kwargs["network"] = primary_network
+        create_kwargs["networking_config"] = client.api.create_networking_config(
+            {primary_network: client.api.create_endpoint_config()}
+        )
 
     try:
-        new = client.containers.create(**create_kwargs)
+        # Low-level create is reliable with host_config object
+        resp = client.api.create_container(**create_kwargs)
+        new_id = resp.get("Id")
         for net_name in networks[1:]:
             try:
                 net = client.networks.get(net_name)
-                net.connect(new)
+                net.connect(new_id)
             except DockerException as e:
                 log.warning("attach network %s failed: %s", net_name, e)
-        new.start()
+        client.api.start(new_id)
         old.remove(force=True)
         try:
             refreshed = client.containers.get(name)
-            new_id = refreshed.image.id
+            image_new = refreshed.image.id
         except Exception:
-            new_id = new_image_id
+            image_new = new_image_id
         return {
             "success": True,
             "old_id": old_image_id,
-            "new_id": new_id,
+            "new_id": image_new,
             "image": image,
         }
     except Exception as e:

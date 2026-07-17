@@ -1,6 +1,9 @@
 from unittest.mock import MagicMock, patch
 
+from docker.errors import NotFound
+
 from app.docker_service import (
+    build_host_config_kwargs,
     is_self_container,
     list_containers,
     pull_image,
@@ -12,6 +15,21 @@ def test_is_self_container():
     assert is_self_container("docker-updater") is True
     assert is_self_container("/docker-updater") is True
     assert is_self_container("nginx") is False
+
+
+def test_build_host_config_kwargs_maps_binds_and_ports():
+    kwargs = build_host_config_kwargs(
+        {
+            "Binds": ["/data:/data:rw"],
+            "PortBindings": {"80/tcp": [{"HostPort": "8080"}]},
+            "RestartPolicy": {"Name": "unless-stopped", "MaximumRetryCount": 0},
+            "NetworkMode": "bridge",
+        }
+    )
+    assert kwargs["binds"] == ["/data:/data:rw"]
+    assert kwargs["port_bindings"]["80/tcp"][0]["HostPort"] == "8080"
+    assert kwargs["restart_policy"]["Name"] == "unless-stopped"
+    assert "network_mode" not in kwargs
 
 
 def test_list_containers_maps_fields():
@@ -41,7 +59,7 @@ def test_pull_image_returns_id():
         assert pull_image("nginx:latest") == "sha256:new"
 
 
-def test_recreate_uses_rename_strategy():
+def test_recreate_uses_api_host_config():
     fake = MagicMock()
     old = MagicMock()
     old.name = "nginx"
@@ -55,6 +73,7 @@ def test_recreate_uses_rename_strategy():
             "WorkingDir": "",
             "User": "",
             "Labels": {},
+            "ExposedPorts": {"80/tcp": {}},
         },
         "HostConfig": {
             "Binds": ["/data:/data:rw"],
@@ -75,44 +94,36 @@ def test_recreate_uses_rename_strategy():
         },
     }
     new = MagicMock()
-    new.id = "newid"
     new.image.id = "sha256:new"
-    fake.containers.get.side_effect = [
-        __import__("docker").errors.NotFound("no backup"),
-        old,
-        new,
-    ]
-    # first get backup fails, then get old in recreate already done...
-    # simplify: get always returns old first calls then new
-    def get_side_effect(n):
-        if n == "nginx__old_updater":
-            raise __import__("docker").errors.NotFound("x")
-        if n == "nginx":
-            # after create, refreshed container
-            return new
-        return old
+    fake.api.create_host_config.return_value = {"Binds": ["/data:/data:rw"]}
+    fake.api.create_container.return_value = {"Id": "newcid"}
+    fake.images.get.return_value = MagicMock(id="sha256:new")
 
-    fake.containers.get.side_effect = get_side_effect
-    # But recreate first calls get(name) for old
     calls = {"n": 0}
 
     def get2(n):
         calls["n"] += 1
         if n == "nginx__old_updater":
-            raise __import__("docker").errors.NotFound("x")
+            raise NotFound("x")
         if calls["n"] == 1:
             return old
         return new
 
     fake.containers.get.side_effect = get2
-    fake.containers.create.return_value = new
-    fake.images.get.return_value = MagicMock(id="sha256:new")
 
     with patch("app.docker_service.get_client", return_value=fake):
         result = recreate_container("nginx")
 
     old.rename.assert_called()
-    fake.containers.create.assert_called()
-    new.start.assert_called()
+    fake.api.create_host_config.assert_called()
+    hc_call = fake.api.create_host_config.call_args.kwargs
+    assert "binds" in hc_call
+    assert "port_bindings" in hc_call
+    fake.api.create_container.assert_called()
+    create_kwargs = fake.api.create_container.call_args.kwargs
+    assert "host_config" in create_kwargs
+    assert "binds" not in create_kwargs
+    assert "port_bindings" not in create_kwargs
+    fake.api.start.assert_called_with("newcid")
     old.remove.assert_called()
     assert result["success"] is True
