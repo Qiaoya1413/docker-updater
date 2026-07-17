@@ -1,6 +1,12 @@
 services:
   docker-updater:
-    build: .
+    # 本地构建: build: .
+    # 拉取已发布镜像:
+    image: ghcr.io/haoyu010/docker-updater:latest
+    build:
+      context: .
+      args:
+        VERSION: ${APP_VERSION:-1.0.0}
     container_name: docker-updater
     ports:
       - "3009:3009"
