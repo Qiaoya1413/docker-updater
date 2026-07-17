@@ -6,3 +6,7 @@ venv/
 data/
 *.db
 .env
+deploy_remote.py
+redeploy_*.py
+debug_remote.py
+verify_remote.py
