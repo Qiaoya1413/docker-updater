@@ -297,7 +297,22 @@ async function saveSettings() {
   loadSettings();
 }
 
+async function loadAppVersion() {
+  try {
+    const v = await fetch("/api/version").then((r) => r.json());
+    const text = v.version ? `v${v.version}` : "v—";
+    const side = $("#app-version");
+    const login = $("#login-version");
+    if (side) side.textContent = text;
+    if (login) login.textContent = text;
+    document.title = `Docker 自动更新 ${text}`;
+  } catch {
+    /* ignore */
+  }
+}
+
 async function boot() {
+  loadAppVersion();
   $("#login-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     $("#login-error").textContent = "";
@@ -364,6 +379,7 @@ async function boot() {
 async function afterLogin() {
   const me = await api("/api/me");
   $("#whoami").textContent = me.username;
+  await loadAppVersion();
   showApp();
   switchPage("dashboard");
   toast("登录成功");
