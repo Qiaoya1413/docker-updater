@@ -1,4 +1,5 @@
 from app.versioning import (
+    tag_family,
     is_date_like_tag,
     max_newest_tag,
     max_semver_tag,
@@ -83,3 +84,39 @@ def test_prefer_auto_keeps_semver_path():
     cur = "xia1307/cloud189-auto-save-pro:1.1.24"
     tags = ["1.1.24", "1.1.25", "latest"]
     assert prefer_target_image(cur, tags, strategy="auto") == "xia1307/cloud189-auto-save-pro:1.1.25"
+
+
+def test_tag_family_extracts_prefix():
+    assert tag_family("casby-20260731-4") == "casby"
+    assert tag_family("emby-20260731-4") == "emby"
+    assert tag_family("v0.1.0-alpha_20260712-2") == "v0.1.0-alpha"
+
+
+def test_max_newest_prefers_same_family():
+    tags = [
+        "casby-20260731-3",
+        "casby-20260731-4",
+        "emby-20260801-1",  # newer date but different family
+        "latest",
+    ]
+    # stay on casby line when casby still has a newer build
+    assert max_newest_tag(tags, "casby-20260731-3") == "casby-20260731-4"
+
+
+def test_max_newest_cross_family_on_rename():
+    """Publisher renames casby-* to emby-*; no newer casby left."""
+    tags = [
+        "casby-20260731-3",
+        "emby-20260731-4",
+        "emby-20260801-1",
+        "latest",
+    ]
+    assert max_newest_tag(tags, "casby-20260731-3") == "emby-20260801-1"
+    assert (
+        prefer_target_image(
+            "ghcr.io/1307super/cloud115-auto-save:casby-20260731-3",
+            tags,
+            strategy="newest",
+        )
+        == "ghcr.io/1307super/cloud115-auto-save:emby-20260801-1"
+    )
