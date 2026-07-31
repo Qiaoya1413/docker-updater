@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from typing import Any
 
 import docker
@@ -10,6 +11,16 @@ from app.config import SELF_CONTAINER_NAME
 
 log = logging.getLogger(__name__)
 _client = None
+_recreate_locks_guard = threading.Lock()
+_recreate_locks: dict[str, threading.Lock] = {}
+
+
+def _lock_for(name: str) -> threading.Lock:
+    key = name.lstrip("/")
+    with _recreate_locks_guard:
+        if key not in _recreate_locks:
+            _recreate_locks[key] = threading.Lock()
+        return _recreate_locks[key]
 
 
 def get_client():
@@ -132,6 +143,11 @@ def recreate_container(name: str, image: str | None = None) -> dict[str, Any]:
     if is_self_container(name):
         return {"success": False, "error": "refusing to update self container"}
 
+    with _lock_for(name):
+        return _recreate_container_locked(name, image)
+
+
+def _recreate_container_locked(name: str, image: str | None = None) -> dict[str, Any]:
     client = get_client()
     old = client.containers.get(name)
     attrs = old.attrs
@@ -151,8 +167,16 @@ def recreate_container(name: str, image: str | None = None) -> dict[str, Any]:
     except NotFound:
         pass
 
-    old.stop(timeout=30)
-    old.rename(backup_name)
+    try:
+        old.stop(timeout=30)
+    except NotFound:
+        return {"success": False, "error": f"container disappeared during update: {name}"}
+    except DockerException as e:
+        log.warning("stop %s: %s", name, e)
+    try:
+        old.rename(backup_name)
+    except NotFound:
+        return {"success": False, "error": f"container disappeared during rename: {name}"}
 
     hc_kwargs = build_host_config_kwargs(host_config)
     # custom network: prefer network= on create; avoid forcing bridge network_mode
