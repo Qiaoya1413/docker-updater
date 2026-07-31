@@ -1,6 +1,8 @@
 from app.versioning import (
+    max_newest_tag,
     max_semver_tag,
     parse_image_ref,
+    parse_tag_datetime,
     prefer_target_image,
 )
 
@@ -29,3 +31,41 @@ def test_prefer_target_image_upgrades_version_tag():
 def test_prefer_target_keeps_latest():
     cur = "nginx:latest"
     assert prefer_target_image(cur, ["1.0.0", "latest"]) == "nginx:latest"
+
+
+def test_parse_tag_datetime_from_custom_tags():
+    d1 = parse_tag_datetime("casby-20260731-3")
+    d2 = parse_tag_datetime("v0.1.0-alpha_20260712-2")
+    assert d1 is not None and d1.year == 2026 and d1.month == 7 and d1.day == 31
+    assert d2 is not None and d2.day == 12
+    assert d1 > d2
+
+
+def test_max_newest_tag_by_embedded_date():
+    tags = [
+        "casby-20260712-1",
+        "casby-20260731-3",
+        "casby-20260730-9",
+        "latest",
+        "v0.1.0-alpha_20260712-2",
+    ]
+    assert max_newest_tag(tags, "casby-20260712-1") == "casby-20260731-3"
+    assert max_newest_tag(tags, "casby-20260731-3") is None
+
+
+def test_max_newest_tag_uses_registry_time():
+    tags = [
+        {"name": "build-a", "last_updated": "2026-07-01T00:00:00Z"},
+        {"name": "build-b", "last_updated": "2026-07-20T12:00:00Z"},
+        {"name": "latest", "last_updated": "2026-07-30T00:00:00Z"},
+    ]
+    assert max_newest_tag(tags, "build-a") == "build-b"
+
+
+def test_prefer_target_newest_strategy():
+    cur = "example/app:casby-20260712-1"
+    tags = ["casby-20260712-1", "casby-20260731-3", "latest"]
+    assert (
+        prefer_target_image(cur, tags, strategy="newest")
+        == "example/app:casby-20260731-3"
+    )

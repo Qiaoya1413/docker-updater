@@ -2,8 +2,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Optional
-from urllib.parse import quote
+from typing import Any, Optional
 
 import httpx
 
@@ -32,50 +31,63 @@ def _split_repo(repo: str) -> tuple[str, str]:
 
 def list_tags(image_or_repo: str, limit: int = 100) -> list[str]:
     """List tags for a repository. Best-effort; returns [] on failure."""
+    return [t["name"] for t in list_tag_infos(image_or_repo, limit=limit)]
+
+
+def list_tag_infos(image_or_repo: str, limit: int = 100) -> list[dict[str, Any]]:
+    """List tags with optional last_updated metadata. Best-effort; returns [] on failure."""
     repo, _ = parse_image_ref(image_or_repo)
     if not repo:
         return []
     host, path = _split_repo(repo)
     try:
         if host in ("docker.io", "registry-1.docker.io", "index.docker.io"):
-            return _docker_hub_tags(path, limit=limit)
+            return _docker_hub_tag_infos(path, limit=limit)
         if host == "ghcr.io":
-            return _oci_tags("https://ghcr.io", path, limit=limit, auth_url=None)
-        # generic OCI registry (anonymous)
-        return _oci_tags(f"https://{host}", path, limit=limit, auth_url=None)
+            return _oci_tag_infos("https://ghcr.io", path, limit=limit)
+        return _oci_tag_infos(f"https://{host}", path, limit=limit)
     except Exception as e:
-        log.warning("list_tags failed for %s: %s", repo, e)
+        log.warning("list_tag_infos failed for %s: %s", repo, e)
         return []
 
 
-def _docker_hub_tags(path: str, limit: int = 100) -> list[str]:
-    # Docker Hub registry API v2 with bearer token
+def _docker_hub_tag_infos(path: str, limit: int = 100) -> list[dict[str, Any]]:
     token = _hub_token(path)
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     url = f"{_DOCKER_HUB}/v2/{path}/tags/list"
     tags: list[str] = []
     with httpx.Client(timeout=30.0, follow_redirects=True) as client:
-        # v2 tags/list may paginate poorly; also try Hub catalog API
         r = client.get(url, headers=headers)
         if r.status_code == 200:
             tags = list(r.json().get("tags") or [])
-        # Docker Hub web API is more complete for many tags
+
         hub = client.get(
             f"https://hub.docker.com/v2/repositories/{path}/tags",
             params={"page_size": min(limit, 100), "ordering": "last_updated"},
         )
         if hub.status_code == 200:
             results = hub.json().get("results") or []
-            hub_tags = [x.get("name") for x in results if x.get("name")]
-            # merge, prefer hub order for recency then unique
-            merged: list[str] = []
-            seen = set()
-            for t in hub_tags + tags:
+            infos: list[dict[str, Any]] = []
+            seen: set[str] = set()
+            for item in results:
+                name = item.get("name")
+                if not name or name in seen:
+                    continue
+                seen.add(name)
+                infos.append(
+                    {
+                        "name": name,
+                        "last_updated": item.get("last_updated")
+                        or item.get("tag_last_pushed"),
+                    }
+                )
+            for t in tags:
                 if t not in seen:
                     seen.add(t)
-                    merged.append(t)
-            return merged[:limit]
-    return tags[:limit]
+                    infos.append({"name": t, "last_updated": None})
+            return infos[:limit]
+
+    return [{"name": t, "last_updated": None} for t in tags[:limit]]
 
 
 def _hub_token(path: str) -> Optional[str]:
@@ -95,30 +107,25 @@ def _hub_token(path: str) -> Optional[str]:
     return None
 
 
-def _oci_tags(
-    base: str, path: str, limit: int = 100, auth_url: Optional[str] = None
-) -> list[str]:
+def _oci_tag_infos(base: str, path: str, limit: int = 100) -> list[dict[str, Any]]:
     url = f"{base.rstrip('/')}/v2/{path}/tags/list"
     with httpx.Client(timeout=30.0, follow_redirects=True) as client:
         r = client.get(url)
         if r.status_code == 401:
-            # try anonymous bearer from www-authenticate
             www = r.headers.get("www-authenticate", "")
             token = _bearer_from_challenge(client, www, path)
             headers = {"Authorization": f"Bearer {token}"} if token else {}
             r = client.get(url, headers=headers)
         r.raise_for_status()
         tags = list(r.json().get("tags") or [])
-        return tags[:limit]
+        return [{"name": t, "last_updated": None} for t in tags[:limit]]
 
 
 def _bearer_from_challenge(client: httpx.Client, www: str, path: str) -> Optional[str]:
     # Bearer realm="...",service="...",scope="..."
     if not www.lower().startswith("bearer "):
         return None
-    parts = dict(
-        re.findall(r'([a-zA-Z]+)="([^"]+)"', www[len("Bearer ") :])
-    )
+    parts = dict(re.findall(r'([a-zA-Z]+)="([^"]+)"', www[len("Bearer ") :]))
     realm = parts.get("realm")
     if not realm:
         return None

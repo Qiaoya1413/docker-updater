@@ -16,6 +16,7 @@ def containers(_user: str = Depends(require_user)):
         m = monitors.get(r["name"])
         r["monitored"] = m is not None
         r["monitor_enabled"] = bool(m["enabled"]) if m else False
+        r["tag_strategy"] = m.get("tag_strategy", "auto") if m else "auto"
         c = cache.get(r["name"])
         r["update_status"] = c["status"] if c else "unknown"
         r["checked_at"] = c.get("checked_at") if c else None

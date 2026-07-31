@@ -88,6 +88,7 @@
                   <th>状态</th>
                   <th>更新</th>
                   <th>监控</th>
+                  <th>Tag 策略</th>
                   <th>操作</th>
                 </tr>
               </thead>
@@ -155,7 +156,7 @@
         <div class="card">
           <h3>其他</h3>
           <label class="check">
-            <input id="set-upgrade-tags" type="checkbox" checked /> 版本号 tag 自动升到仓库最新（如 1.1.24 → 更新版）
+            <input id="set-upgrade-tags" type="checkbox" checked />默认策略：版本号 tag 自动升到仓库最新（如 1.1.24 → 更新版；非 semver 可在容器行选“按最新时间”）
           </label>
           <label class="check">
             <input id="set-prune" type="checkbox" /> 更新后清理悬空镜像

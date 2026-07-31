@@ -66,3 +66,17 @@ def test_history_insert_and_list(tmp_data, monkeypatch):
     assert len(rows) == 1
     assert rows[0]["container"] == "nginx"
     assert rows[0]["result"] == "success"
+
+
+def test_monitor_tag_strategy(tmp_data, monkeypatch):
+    from app import config, db
+    import importlib
+
+    importlib.reload(config)
+    importlib.reload(db)
+    db.init_db()
+    db.add_monitor("casby", tag_strategy="newest")
+    m = db.list_monitors()[0]
+    assert m["tag_strategy"] == "newest"
+    db.set_monitor_tag_strategy("casby", "auto")
+    assert db.list_monitors()[0]["tag_strategy"] == "auto"

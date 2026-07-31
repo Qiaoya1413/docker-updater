@@ -11,10 +11,12 @@ class LoginBody(BaseModel):
 class MonitorBody(BaseModel):
     name: str
     enabled: bool = True
+    tag_strategy: str = Field("auto", pattern="^(auto|newest)$")
 
 
 class MonitorPatch(BaseModel):
-    enabled: bool
+    enabled: Optional[bool] = None
+    tag_strategy: Optional[str] = Field(None, pattern="^(auto|newest)$")
 
 
 class CheckBody(BaseModel):

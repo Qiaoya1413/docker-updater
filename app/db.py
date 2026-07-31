@@ -5,6 +5,8 @@ from typing import Any, Iterator, Optional
 
 from app.config import DB_PATH
 
+VALID_TAG_STRATEGIES = {"auto", "newest"}
+
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -19,6 +21,19 @@ def connect() -> Iterator[sqlite3.Connection]:
         conn.commit()
     finally:
         conn.close()
+
+
+def _normalize_tag_strategy(value: Optional[str]) -> str:
+    s = (value or "auto").strip().lower()
+    return s if s in VALID_TAG_STRATEGIES else "auto"
+
+
+def _ensure_monitor_schema(conn: sqlite3.Connection) -> None:
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(monitors)").fetchall()}
+    if "tag_strategy" not in cols:
+        conn.execute(
+            "ALTER TABLE monitors ADD COLUMN tag_strategy TEXT NOT NULL DEFAULT 'auto'"
+        )
 
 
 def init_db() -> None:
@@ -36,7 +51,8 @@ def init_db() -> None:
             );
             CREATE TABLE IF NOT EXISTS monitors (
                 name TEXT PRIMARY KEY,
-                enabled INTEGER NOT NULL DEFAULT 1
+                enabled INTEGER NOT NULL DEFAULT 1,
+                tag_strategy TEXT NOT NULL DEFAULT 'auto'
             );
             CREATE TABLE IF NOT EXISTS history (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -58,6 +74,7 @@ def init_db() -> None:
             );
             """
         )
+        _ensure_monitor_schema(conn)
         defaults = {
             "schedule.mode": "interval",
             "schedule.interval_hours": "6",
@@ -129,16 +146,43 @@ def update_password(username: str, password_hash: str) -> None:
 
 def list_monitors() -> list[dict[str, Any]]:
     with connect() as conn:
+        _ensure_monitor_schema(conn)
         rows = conn.execute(
-            "SELECT name, enabled FROM monitors ORDER BY name"
+            "SELECT name, enabled, tag_strategy FROM monitors ORDER BY name"
         ).fetchall()
-        return [{"name": r["name"], "enabled": bool(r["enabled"])} for r in rows]
+        return [
+            {
+                "name": r["name"],
+                "enabled": bool(r["enabled"]),
+                "tag_strategy": _normalize_tag_strategy(r["tag_strategy"]),
+            }
+            for r in rows
+        ]
 
 
-def add_monitor(name: str) -> None:
+def get_monitor(name: str) -> Optional[dict[str, Any]]:
     with connect() as conn:
+        _ensure_monitor_schema(conn)
+        row = conn.execute(
+            "SELECT name, enabled, tag_strategy FROM monitors WHERE name = ?",
+            (name,),
+        ).fetchone()
+        if not row:
+            return None
+        return {
+            "name": row["name"],
+            "enabled": bool(row["enabled"]),
+            "tag_strategy": _normalize_tag_strategy(row["tag_strategy"]),
+        }
+
+
+def add_monitor(name: str, tag_strategy: str = "auto") -> None:
+    strategy = _normalize_tag_strategy(tag_strategy)
+    with connect() as conn:
+        _ensure_monitor_schema(conn)
         conn.execute(
-            "INSERT OR IGNORE INTO monitors(name, enabled) VALUES (?, 1)", (name,)
+            "INSERT OR IGNORE INTO monitors(name, enabled, tag_strategy) VALUES (?, 1, ?)",
+            (name, strategy),
         )
 
 
@@ -152,6 +196,16 @@ def set_monitor_enabled(name: str, enabled: bool) -> None:
         conn.execute(
             "UPDATE monitors SET enabled = ? WHERE name = ?",
             (1 if enabled else 0, name),
+        )
+
+
+def set_monitor_tag_strategy(name: str, tag_strategy: str) -> None:
+    strategy = _normalize_tag_strategy(tag_strategy)
+    with connect() as conn:
+        _ensure_monitor_schema(conn)
+        conn.execute(
+            "UPDATE monitors SET tag_strategy = ? WHERE name = ?",
+            (strategy, name),
         )
 
 

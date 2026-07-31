@@ -18,21 +18,43 @@ def _upgrade_version_tags_enabled() -> bool:
     return (db.get_setting("upgrade_version_tags") or "true").lower() == "true"
 
 
-def resolve_target_image(current_image: str) -> tuple[str, str]:
+def _monitor_tag_strategy(name: str) -> str:
+    mon = db.get_monitor(name)
+    if not mon:
+        return "auto"
+    return mon.get("tag_strategy") or "auto"
+
+
+def resolve_target_image(
+    current_image: str,
+    tag_strategy: str = "auto",
+) -> tuple[str, str]:
     """Return (target_image, note). note explains version jump if any."""
     repo, tag = parse_image_ref(current_image)
-    if not _upgrade_version_tags_enabled() or is_floating_tag(tag):
+    strategy = (tag_strategy or "auto").lower()
+
+    if is_floating_tag(tag):
         return current_image, ""
-    tags = registry.list_tags(current_image)
-    target = prefer_target_image(current_image, tags)
-    if target != current_image and target != f"{repo}:{tag}":
-        return target, f"version tag upgrade {tag} → {parse_image_ref(target)[1]}"
-    # prefer_target may normalize to repo:tag
-    if target != current_image:
-        # only meaningful if tag/repo changed
+
+    if strategy == "newest":
+        infos = registry.list_tag_infos(current_image)
+        target = prefer_target_image(current_image, infos, strategy="newest")
         t_repo, t_tag = parse_image_ref(target)
         if t_tag != tag:
-            return target, f"version tag upgrade {tag} → {t_tag}"
+            return target, f"newest tag upgrade {tag} ? {t_tag}"
+        return f"{repo}:{tag}" if repo else current_image, ""
+
+    if not _upgrade_version_tags_enabled():
+        return current_image, ""
+
+    tags = registry.list_tags(current_image)
+    target = prefer_target_image(current_image, tags, strategy="auto")
+    if target != current_image and target != f"{repo}:{tag}":
+        return target, f"version tag upgrade {tag} ? {parse_image_ref(target)[1]}"
+    if target != current_image:
+        t_repo, t_tag = parse_image_ref(target)
+        if t_tag != tag:
+            return target, f"version tag upgrade {tag} ? {t_tag}"
     return current_image if ":" in current_image else f"{repo}:{tag}", ""
 
 
@@ -49,7 +71,10 @@ def check_container(name: str, auto_update: bool = True) -> dict[str, Any]:
     current_image = docker_service._image_ref(c)
     current_id = c.image.id
 
-    target_image, upgrade_note = resolve_target_image(current_image)
+    strategy = _monitor_tag_strategy(name)
+    target_image, upgrade_note = resolve_target_image(
+        current_image, tag_strategy=strategy
+    )
     try:
         latest_id = docker_service.pull_image(target_image)
     except Exception as e:
@@ -58,7 +83,7 @@ def check_container(name: str, auto_update: bool = True) -> dict[str, Any]:
             name, current_image, current_id, "", "failed", f"pull failed: {e}"
         )
         send_message(
-            f"❌ Pull failed\nContainer: {name}\nImage: {target_image}\n{e}"
+            f"? Pull failed\nContainer: {name}\nImage: {target_image}\n{e}"
         )
         return {"name": name, "status": "failed", "message": str(e)}
 
@@ -83,6 +108,7 @@ def check_container(name: str, auto_update: bool = True) -> dict[str, Any]:
             "old_id": current_id,
             "new_id": latest_id,
             "message": "already on latest resolved image",
+            "tag_strategy": strategy,
         }
 
     # Newer digest and/or newer version tag
@@ -96,6 +122,7 @@ def check_container(name: str, auto_update: bool = True) -> dict[str, Any]:
             "old_id": current_id,
             "new_id": latest_id,
             "message": upgrade_note or "new image available",
+            "tag_strategy": strategy,
         }
 
     result = docker_service.recreate_container(name, image=target_image)
@@ -112,9 +139,9 @@ def check_container(name: str, auto_update: bool = True) -> dict[str, Any]:
         new_id = result.get("new_id", latest_id)
         db.set_check_cache(name, target_image, "up_to_date", new_id, new_id)
         send_message(
-            f"✅ Updated\nContainer: {name}\n"
-            f"{current_image} → {target_image}\n"
-            f"{str(result.get('old_id', ''))[:12]} → {str(new_id)[:12]}"
+            f"? Updated\nContainer: {name}\n"
+            f"{current_image} ? {target_image}\n"
+            f"{str(result.get('old_id', ''))[:12]} ? {str(new_id)[:12]}"
         )
         if (db.get_setting("prune_dangling") or "false").lower() == "true":
             try:
@@ -127,14 +154,15 @@ def check_container(name: str, auto_update: bool = True) -> dict[str, Any]:
             "image": target_image,
             "from_image": current_image,
             "message": msg,
+            "tag_strategy": strategy,
         }
 
     err = result.get("error", "unknown")
     db.add_history(name, target_image, current_id, latest_id, "failed", err)
     send_message(
-        f"❌ Update failed\nContainer: {name}\nImage: {target_image}\n{err}"
+        f"? Update failed\nContainer: {name}\nImage: {target_image}\n{err}"
     )
-    return {"name": name, "status": "failed", "message": err}
+    return {"name": name, "status": "failed", "message": err, "tag_strategy": strategy}
 
 
 def check_all(
@@ -149,6 +177,6 @@ def check_all(
     updated = sum(1 for r in results if r.get("status") == "updated")
     failed = sum(1 for r in results if r.get("status") == "failed")
     send_message(
-        f"🔎 Check finished\nMonitored: {len(names)}\nUpdated: {updated}\nFailed: {failed}"
+        f"?? Check finished\nMonitored: {len(names)}\nUpdated: {updated}\nFailed: {failed}"
     )
     return results

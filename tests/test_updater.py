@@ -90,3 +90,58 @@ def test_check_container_version_tag_upgrade(tmp_data, monkeypatch):
     rec.assert_called_once_with(
         "cloud189pro", image="xia1307/cloud189-auto-save-pro:1.1.25"
     )
+
+
+def test_check_container_newest_tag_upgrade(tmp_data, monkeypatch):
+    _prep(tmp_data, monkeypatch)
+    from app import db, updater
+    import importlib
+
+    importlib.reload(updater)
+    db.set_monitor_tag_strategy("nginx", "newest")
+    with patch("app.updater.docker_service.get_container") as gc, patch(
+        "app.updater.docker_service.pull_image", return_value="sha256:new"
+    ), patch(
+        "app.updater.docker_service._image_ref",
+        return_value="example/app:casby-20260712-1",
+    ), patch(
+        "app.updater.resolve_target_image",
+        return_value=(
+            "example/app:casby-20260731-3",
+            "newest tag upgrade casby-20260712-1 → casby-20260731-3",
+        ),
+    ), patch(
+        "app.updater.docker_service.recreate_container",
+        return_value={
+            "success": True,
+            "old_id": "sha256:old",
+            "new_id": "sha256:new",
+            "image": "example/app:casby-20260731-3",
+        },
+    ) as rec, patch("app.updater.send_message"):
+        c = gc.return_value
+        c.image.id = "sha256:old"
+        result = updater.check_container("nginx", auto_update=True)
+    assert result["status"] == "updated"
+    rec.assert_called_once_with("nginx", image="example/app:casby-20260731-3")
+
+
+def test_resolve_target_image_newest(tmp_data, monkeypatch):
+    _prep(tmp_data, monkeypatch)
+    from app import updater
+    import importlib
+
+    importlib.reload(updater)
+    with patch(
+        "app.updater.registry.list_tag_infos",
+        return_value=[
+            {"name": "casby-20260712-1", "last_updated": None},
+            {"name": "casby-20260731-3", "last_updated": None},
+            {"name": "latest", "last_updated": None},
+        ],
+    ):
+        target, note = updater.resolve_target_image(
+            "example/app:casby-20260712-1", tag_strategy="newest"
+        )
+    assert target == "example/app:casby-20260731-3"
+    assert "newest" in note

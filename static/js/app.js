@@ -146,6 +146,9 @@ async function loadContainers() {
     .map((c) => {
       const monChecked = c.monitored && c.monitor_enabled ? "checked" : "";
       const monDisabled = c.is_self ? "disabled" : "";
+      const strategy = c.tag_strategy === "newest" ? "newest" : "auto";
+      const strategyDisabled =
+        c.is_self || !(c.monitored && c.monitor_enabled) ? "disabled" : "";
       return `<tr>
         <td><strong>${c.name}</strong>${c.is_self ? ' <span class="muted">(self)</span>' : ""}</td>
         <td class="muted">${c.image || "—"}</td>
@@ -156,6 +159,12 @@ async function loadContainers() {
             <input type="checkbox" data-monitor="${c.name}" ${monChecked} ${monDisabled} />
             <span></span>
           </label>
+        </td>
+        <td>
+          <select class="strategy-select" data-strategy="${c.name}" ${strategyDisabled} title="仅对该容器生效">
+            <option value="auto" ${strategy === "auto" ? "selected" : ""}>默认(semver)</option>
+            <option value="newest" ${strategy === "newest" ? "selected" : ""}>按最新时间</option>
+          </select>
         </td>
         <td class="actions">
           <button class="btn btn-ghost btn-xs" data-check="${c.name}" ${c.is_self ? "disabled" : ""}>检查</button>
@@ -172,7 +181,12 @@ async function loadContainers() {
         if (el.checked) {
           await api("/api/monitors", {
             method: "POST",
-            body: JSON.stringify({ name, enabled: true }),
+            body: JSON.stringify({
+            name,
+            enabled: true,
+            tag_strategy:
+              document.querySelector(`[data-strategy="${name}"]`)?.value || "auto",
+          }),
           });
           toast(`已监控 ${name}`);
         } else {
@@ -186,7 +200,35 @@ async function loadContainers() {
     });
   });
 
-  body.querySelectorAll("[data-check]").forEach((el) => {
+  
+  body.querySelectorAll("[data-strategy]").forEach((el) => {
+    el.addEventListener("change", async () => {
+      const name = el.dataset.strategy;
+      const tag_strategy = el.value === "newest" ? "newest" : "auto";
+      try {
+        const rowSwitch = document.querySelector(`[data-monitor="${name}"]`);
+        if (!rowSwitch?.checked) {
+          toast("请先开启监控", "err");
+          el.value = "auto";
+          return;
+        }
+        await api(`/api/monitors/${encodeURIComponent(name)}`, {
+          method: "PATCH",
+          body: JSON.stringify({ tag_strategy }),
+        });
+        toast(
+          tag_strategy === "newest"
+            ? `${name}: 已切换为按最新时间`
+            : `${name}: 已切换为默认 semver`
+        );
+      } catch (e) {
+        toast(e.message, "err");
+        loadContainers();
+      }
+    });
+  });
+
+body.querySelectorAll("[data-check]").forEach((el) => {
     el.addEventListener("click", async () => {
       const name = el.dataset.check;
       el.disabled = true;
