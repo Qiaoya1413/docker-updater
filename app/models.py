@@ -22,6 +22,7 @@ class MonitorPatch(BaseModel):
 class CheckBody(BaseModel):
     name: Optional[str] = None
     auto_update: bool = True
+    tag_strategy: Optional[str] = Field(None, pattern="^(auto|newest)$")
 
 
 class SettingsBody(BaseModel):

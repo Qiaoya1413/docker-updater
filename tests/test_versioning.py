@@ -1,4 +1,5 @@
 from app.versioning import (
+    is_date_like_tag,
     max_newest_tag,
     max_semver_tag,
     parse_image_ref,
@@ -69,3 +70,16 @@ def test_prefer_target_newest_strategy():
         prefer_target_image(cur, tags, strategy="newest")
         == "example/app:casby-20260731-3"
     )
+
+
+def test_is_date_like_tag():
+    assert is_date_like_tag("casby-20260731-4")
+    assert is_date_like_tag("v0.1.0-alpha_20260712-2")
+    assert not is_date_like_tag("1.2.3")
+    assert not is_date_like_tag("latest")
+
+
+def test_prefer_auto_keeps_semver_path():
+    cur = "xia1307/cloud189-auto-save-pro:1.1.24"
+    tags = ["1.1.24", "1.1.25", "latest"]
+    assert prefer_target_image(cur, tags, strategy="auto") == "xia1307/cloud189-auto-save-pro:1.1.25"

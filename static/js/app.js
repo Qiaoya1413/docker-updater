@@ -147,8 +147,7 @@ async function loadContainers() {
       const monChecked = c.monitored && c.monitor_enabled ? "checked" : "";
       const monDisabled = c.is_self ? "disabled" : "";
       const strategy = c.tag_strategy === "newest" ? "newest" : "auto";
-      const strategyDisabled =
-        c.is_self || !(c.monitored && c.monitor_enabled) ? "disabled" : "";
+      const strategyDisabled = c.is_self ? "disabled" : "";
       return `<tr>
         <td><strong>${c.name}</strong>${c.is_self ? ' <span class="muted">(self)</span>' : ""}</td>
         <td class="muted">${c.image || "—"}</td>
@@ -208,19 +207,25 @@ async function loadContainers() {
       try {
         const rowSwitch = document.querySelector(`[data-monitor="${name}"]`);
         if (!rowSwitch?.checked) {
-          toast("请先开启监控", "err");
-          el.value = "auto";
-          return;
+          // 保存策略时自动开启监控，否则检查/定时任务用不到
+          await api("/api/monitors", {
+            method: "POST",
+            body: JSON.stringify({ name, enabled: true, tag_strategy }),
+          });
+          if (rowSwitch) rowSwitch.checked = true;
+          toast(`${name}: 已开启监控并设为${tag_strategy === "newest" ? "按最新时间" : "默认 semver"}`);
+        } else {
+          await api(`/api/monitors/${encodeURIComponent(name)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ tag_strategy }),
+          });
+          toast(
+            tag_strategy === "newest"
+              ? `${name}: 已切换为按最新时间`
+              : `${name}: 已切换为默认 semver`
+          );
         }
-        await api(`/api/monitors/${encodeURIComponent(name)}`, {
-          method: "PATCH",
-          body: JSON.stringify({ tag_strategy }),
-        });
-        toast(
-          tag_strategy === "newest"
-            ? `${name}: 已切换为按最新时间`
-            : `${name}: 已切换为默认 semver`
-        );
+        loadContainers();
       } catch (e) {
         toast(e.message, "err");
         loadContainers();
@@ -231,20 +236,25 @@ async function loadContainers() {
 body.querySelectorAll("[data-check]").forEach((el) => {
     el.addEventListener("click", async () => {
       const name = el.dataset.check;
+      const tag_strategy =
+        document.querySelector(`[data-strategy="${name}"]`)?.value || "auto";
       el.disabled = true;
       try {
         const r = await api("/api/check", {
           method: "POST",
-          body: JSON.stringify({ name, auto_update: false }),
+          body: JSON.stringify({ name, auto_update: false, tag_strategy }),
         });
+        const target = r.target_image ? ` → ${r.target_image}` : "";
         toast(
           r.status === "up_to_date"
-            ? `${name}: 已是最新（同 tag 镜像 ID 未变）`
-            : `${name}: ${r.status}${r.message ? " - " + r.message : ""}`,
+            ? `${name}: 已是最新（${r.target_image || r.image || "同 tag"}）`
+            : r.status === "update_available"
+              ? `${name}: 发现更新${target}`
+              : `${name}: ${r.status}${r.message ? " - " + r.message : ""}`,
           r.status === "failed" ? "err" : "ok"
         );
         loadContainers();
-        loadHistory();
+        loadDashboard();
       } catch (e) {
         toast(e.message, "err");
       } finally {
@@ -253,19 +263,31 @@ body.querySelectorAll("[data-check]").forEach((el) => {
     });
   });
 
-  body.querySelectorAll("[data-update]").forEach((el) => {
+body.querySelectorAll("[data-update]").forEach((el) => {
     el.addEventListener("click", async () => {
       const name = el.dataset.update;
-      const ok = await confirmModal("确认更新", `将拉取最新镜像并重建容器「${name}」。数据卷会保留。`);
+      const tag_strategy =
+        document.querySelector(`[data-strategy="${name}"]`)?.value || "auto";
+      const ok = await confirmModal(
+        "确认更新",
+        `将检查并更新容器 ${name}（策略: ${
+          tag_strategy === "newest" ? "按最新时间" : "默认"
+        }）。若有新镜像会重建容器。`
+      );
       if (!ok) return;
       el.disabled = true;
       try {
-        const r = await api(`/api/update/${encodeURIComponent(name)}`, { method: "POST" });
+        const r = await api(`/api/update/${encodeURIComponent(name)}`, {
+          method: "POST",
+          body: JSON.stringify({ name, auto_update: true, tag_strategy }),
+        });
         toast(
           r.status === "up_to_date"
-            ? `${name}: 已是最新（同 tag 无新 digest，未重建）`
+            ? `${name}: 已是最新（${r.target_image || r.image || "同 tag"}）`
             : r.status === "updated"
-              ? `${name}: 更新成功`
+              ? `${name}: 更新成功${r.image ? " → " + r.image : ""}${
+                  r.message ? " (" + r.message + ")" : ""
+                }`
               : `${name}: ${r.status}${r.message ? " - " + r.message : ""}`,
           r.status === "failed" ? "err" : "ok"
         );

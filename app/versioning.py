@@ -112,6 +112,13 @@ def parse_tag_datetime(tag: str) -> Optional[datetime]:
     return None
 
 
+def is_date_like_tag(tag: str) -> bool:
+    """True when tag embeds a comparable date (e.g. casby-20260731-4)."""
+    if is_floating_tag(tag) or parse_semver(tag) is not None:
+        return False
+    return parse_tag_datetime(tag) is not None
+
+
 def parse_tag_build_number(tag: str) -> int:
     m = _TRAILING_BUILD_RE.search((tag or "").strip())
     return int(m.group("build")) if m else 0

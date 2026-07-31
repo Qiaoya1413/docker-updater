@@ -145,3 +145,29 @@ def test_resolve_target_image_newest(tmp_data, monkeypatch):
         )
     assert target == "example/app:casby-20260731-3"
     assert "newest" in note
+
+
+def test_resolve_target_image_date_like_auto_fallback(tmp_data, monkeypatch):
+    """casby-YYYYMMDD-N under auto should jump to newer build without explicit newest."""
+    _prep(tmp_data, monkeypatch)
+    from app import updater
+    import importlib
+
+    importlib.reload(updater)
+    with patch(
+        "app.updater.registry.list_tags",
+        return_value=["casby-20260731-3", "casby-20260731-4", "latest"],
+    ), patch(
+        "app.updater.registry.list_tag_infos",
+        return_value=[
+            {"name": "casby-20260731-3", "last_updated": None},
+            {"name": "casby-20260731-4", "last_updated": None},
+            {"name": "latest", "last_updated": None},
+        ],
+    ):
+        target, note = updater.resolve_target_image(
+            "ghcr.io/1307super/cloud115-auto-save:casby-20260731-3",
+            tag_strategy="auto",
+        )
+    assert target.endswith(":casby-20260731-4")
+    assert "newest" in note
