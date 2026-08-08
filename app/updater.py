@@ -168,6 +168,9 @@ def check_container(
         )
         new_id = result.get("new_id", latest_id)
         db.set_check_cache(name, target_image, "up_to_date", new_id, new_id)
+        send_message(
+            f"✅ 更新成功\n容器: {name}\n镜像: {target_image}\n{str(result.get('old_id', ''))[:12]} -> {str(new_id)[:12]}"
+        )
         if (db.get_setting("prune_dangling") or "false").lower() == "true":
             try:
                 docker_service.prune_dangling_images()
