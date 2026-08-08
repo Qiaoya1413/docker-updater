@@ -87,6 +87,9 @@ def check_container(
         c = docker_service.get_container(name)
     except Exception as e:
         db.add_history(name, "", "", "", "failed", f"container not found: {e}")
+        send_message(
+            f"❌ 监控失败\n容器: {name}\n原因: 容器不存在或无法访问\n{e}"
+        )
         return {"name": name, "status": "failed", "message": str(e)}
 
     current_image = docker_service._image_ref(c)
@@ -107,7 +110,7 @@ def check_container(
             name, current_image, current_id, "", "failed", f"pull failed: {e}"
         )
         send_message(
-            f"Pull failed\nContainer: {name}\nImage: {target_image}\n{e}"
+            f"❌ 监控失败\n容器: {name}\n镜像: {target_image}\n原因: 拉取失败\n{e}"
         )
         return {"name": name, "status": "failed", "message": str(e)}
 
@@ -165,11 +168,6 @@ def check_container(
         )
         new_id = result.get("new_id", latest_id)
         db.set_check_cache(name, target_image, "up_to_date", new_id, new_id)
-        send_message(
-            f"Updated\nContainer: {name}\n"
-            f"{current_image} -> {target_image}\n"
-            f"{str(result.get('old_id', ''))[:12]} -> {str(new_id)[:12]}"
-        )
         if (db.get_setting("prune_dangling") or "false").lower() == "true":
             try:
                 docker_service.prune_dangling_images()
@@ -186,7 +184,7 @@ def check_container(
 
     err = result.get("error", "unknown")
     db.add_history(name, target_image, current_id, latest_id, "failed", err)
-    send_message(f"Update failed\nContainer: {name}\nImage: {target_image}\n{err}")
+    send_message(f"❌ 监控失败\n容器: {name}\n镜像: {target_image}\n原因: 更新失败\n{err}")
     return {"name": name, "status": "failed", "message": err, "tag_strategy": strategy}
 
 
@@ -199,9 +197,5 @@ def check_all(
     for name in names:
         results.append(check_container(name, auto_update=auto_update))
     db.set_setting("last_global_check", datetime.now(timezone.utc).isoformat())
-    updated = sum(1 for r in results if r.get("status") == "updated")
-    failed = sum(1 for r in results if r.get("status") == "failed")
-    send_message(
-        f"Check finished\nMonitored: {len(names)}\nUpdated: {updated}\nFailed: {failed}"
-    )
+    # 定时/全局检查不再发汇总 TG；仅各容器失败时单独通知
     return results
