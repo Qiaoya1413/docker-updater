@@ -1,6 +1,8 @@
 import importlib
 from unittest.mock import patch
 
+from docker.errors import NotFound
+
 
 def _prep(tmp_data, monkeypatch):
     from app import config, db
@@ -28,6 +30,22 @@ def test_check_container_up_to_date(tmp_data, monkeypatch):
         c.name = "nginx"
         result = updater.check_container("nginx", auto_update=False)
     assert result["status"] == "up_to_date"
+
+
+def test_check_container_removes_missing_monitor(tmp_data, monkeypatch):
+    _prep(tmp_data, monkeypatch)
+    from app import db, updater
+
+    importlib.reload(updater)
+    with patch(
+        "app.updater.docker_service.get_container",
+        side_effect=NotFound("No such container: nginx"),
+    ), patch("app.updater.send_message") as send:
+        result = updater.check_container("nginx", auto_update=False)
+
+    assert result["status"] == "removed"
+    assert db.get_monitor("nginx") is None
+    send.assert_not_called()
 
 
 def test_check_container_updates_when_new(tmp_data, monkeypatch):

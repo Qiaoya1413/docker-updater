@@ -4,6 +4,8 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Optional
 
+from docker.errors import NotFound
+
 from app import db
 from app import docker_service
 from app import registry
@@ -85,6 +87,13 @@ def check_container(
 
     try:
         c = docker_service.get_container(name)
+    except NotFound:
+        db.remove_monitor(name)
+        return {
+            "name": name,
+            "status": "removed",
+            "message": "container not found; monitor removed",
+        }
     except Exception as e:
         db.add_history(name, "", "", "", "failed", f"container not found: {e}")
         send_message(
