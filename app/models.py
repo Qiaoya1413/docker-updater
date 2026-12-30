@@ -25,6 +25,12 @@ class CheckBody(BaseModel):
     tag_strategy: Optional[str] = Field(None, pattern="^(auto|newest)$")
 
 
+class UpdateBody(CheckBody):
+    target_tag: Optional[str] = Field(
+        None, pattern=r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$"
+    )
+
+
 class SettingsBody(BaseModel):
     schedule_mode: Optional[str] = Field(None, pattern="^(interval|cron)$")
     interval_hours: Optional[int] = Field(None, ge=1, le=168)

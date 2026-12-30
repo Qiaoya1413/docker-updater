@@ -82,6 +82,17 @@ def check_container(
     auto_update: bool = True,
     tag_strategy: Optional[str] = None,
 ) -> dict[str, Any]:
+    # Keep the entry point used by the installed source updater extension.
+    return check_container_image(name, auto_update, tag_strategy)
+
+
+def check_container_image(
+    name: str,
+    auto_update: bool = True,
+    tag_strategy: Optional[str] = None,
+    *,
+    target_tag: Optional[str] = None,
+) -> dict[str, Any]:
     if is_self_container(name):
         return {"name": name, "status": "skipped", "message": "self container"}
 
@@ -104,13 +115,30 @@ def check_container(
     current_image = docker_service._image_ref(c)
     current_id = c.image.id
 
-    strategy = (tag_strategy or _monitor_tag_strategy(name) or "auto").lower()
-    if strategy not in ("auto", "newest"):
-        strategy = "auto"
-
-    target_image, upgrade_note = resolve_target_image(
-        current_image, tag_strategy=strategy
-    )
+    if target_tag is not None:
+        configured_image = c.attrs.get("Config", {}).get("Image", "")
+        if (
+            not configured_image
+            or configured_image.startswith("sha256:")
+            or configured_image == current_id.removeprefix("sha256:")
+        ):
+            return {
+                "name": name,
+                "status": "failed",
+                "message": "container does not have a configured image repository",
+            }
+        current_image = configured_image
+        repo, old_tag = parse_image_ref(current_image)
+        target_image = f"{repo}:{target_tag}"
+        upgrade_note = f"selected tag {old_tag} -> {target_tag}"
+        strategy = "custom"
+    else:
+        strategy = (tag_strategy or _monitor_tag_strategy(name) or "auto").lower()
+        if strategy not in ("auto", "newest"):
+            strategy = "auto"
+        target_image, upgrade_note = resolve_target_image(
+            current_image, tag_strategy=strategy
+        )
     try:
         latest_id = docker_service.pull_image(target_image)
     except Exception as e:
@@ -124,7 +152,8 @@ def check_container(
         return {"name": name, "status": "failed", "message": str(e)}
 
     same_image_ref = target_image == current_image or (
-        parse_image_ref(target_image) == parse_image_ref(current_image)
+        (target_tag is None or "@" not in current_image)
+        and parse_image_ref(target_image) == parse_image_ref(current_image)
     )
     if latest_id == current_id and same_image_ref:
         msg = (

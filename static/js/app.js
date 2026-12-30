@@ -47,10 +47,13 @@ function showApp() {
   $("#app-view").classList.remove("hidden");
 }
 
-function confirmModal(title, text) {
+function confirmModal(title, text, customTag = false) {
   $("#modal-title").textContent = title;
   $("#modal-text").textContent = text;
+  $("#modal-tag-field").classList.toggle("hidden", !customTag);
+  $("#modal-tag").value = "";
   $("#modal").classList.remove("hidden");
+  if (customTag) $("#modal-tag").focus();
   return new Promise((resolve) => {
     modalResolver = resolve;
   });
@@ -168,6 +171,7 @@ async function loadContainers() {
         <td class="actions">
           <button class="btn btn-ghost btn-xs" data-check="${c.name}" ${c.is_self ? "disabled" : ""}>检查</button>
           <button class="btn btn-primary btn-xs" data-update="${c.name}" ${c.is_self ? "disabled" : ""}>更新</button>
+          <button class="btn btn-ghost btn-xs" data-update="${c.name}" data-custom-tag ${c.is_self ? "disabled" : ""}>指定版本</button>
         </td>
       </tr>`;
     })
@@ -268,18 +272,25 @@ body.querySelectorAll("[data-update]").forEach((el) => {
       const name = el.dataset.update;
       const tag_strategy =
         document.querySelector(`[data-strategy="${name}"]`)?.value || "auto";
+      const customTag = el.hasAttribute("data-custom-tag");
       const ok = await confirmModal(
-        "确认更新",
-        `将检查并更新容器 ${name}（策略: ${
-          tag_strategy === "newest" ? "按最新时间" : "默认"
-        }）。若有新镜像会重建容器。`
+        customTag ? "指定版本" : "确认更新",
+        customTag
+          ? `从当前镜像仓库拉取指定标签并更新 ${name}。`
+          : `将检查并更新容器 ${name}（策略: ${
+              tag_strategy === "newest" ? "按最新时间" : "默认"
+            }）。若有新镜像会重建容器。`,
+        customTag
       );
       if (!ok) return;
+      const requestBody = customTag
+        ? { target_tag: $("#modal-tag").value }
+        : { tag_strategy };
       el.disabled = true;
       try {
         const r = await api(`/api/update/${encodeURIComponent(name)}`, {
           method: "POST",
-          body: JSON.stringify({ name, auto_update: true, tag_strategy }),
+          body: JSON.stringify(requestBody),
         });
         toast(
           r.status === "up_to_date"
@@ -428,7 +439,11 @@ async function boot() {
     }
   });
   $("#modal-cancel").addEventListener("click", () => closeModal(false));
-  $("#modal-ok").addEventListener("click", () => closeModal(true));
+  $("#modal-ok").addEventListener("click", () => {
+    if ($("#modal-tag-field").classList.contains("hidden") || $("#modal-tag").reportValidity()) {
+      closeModal(true);
+    }
+  });
 
   try {
     const me = await api("/api/me");
