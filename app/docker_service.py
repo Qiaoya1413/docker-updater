@@ -250,4 +250,9 @@ def _recreate_container_locked(name: str, image: str | None = None) -> dict[str,
 
 
 def prune_dangling_images() -> None:
-    get_client().images.prune(filters={"dangling": True})
+    result = get_client().images.prune(filters={"dangling": True})
+    log.info(
+        "Dangling image cleanup complete: %d image(s) deleted, %d bytes reclaimed",
+        sum("Deleted" in item for item in (result.get("ImagesDeleted") or [])),
+        result.get("SpaceReclaimed", 0),
+    )

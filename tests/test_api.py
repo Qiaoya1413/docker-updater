@@ -37,6 +37,13 @@ def test_login_and_containers(tmp_data, monkeypatch):
 
         importlib.reload(main)
         with TestClient(main.app) as c:
+            page = c.get("/")
+            version = c.get("/api/version").json()["version"]
+            assert page.headers["Cache-Control"] == "no-cache"
+            assert f'/static/js/app.js?v={version}"' in page.text
+            assert f'/static/css/app.css?v={version}"' in page.text
+            assert "data-custom-tag" in c.get(f"/static/js/app.js?v={version}").text
+
             r = c.post(
                 "/api/login", json={"username": "admin", "password": "testpass"}
             )
@@ -54,6 +61,7 @@ def test_update_with_explicit_tag(tmp_data):
     importlib.reload(config)
     importlib.reload(db)
     db.init_db()
+    db.set_setting("prune_dangling", "true")
     app = FastAPI()
     app.include_router(router)
     app.dependency_overrides[require_user] = lambda: "admin"
@@ -66,6 +74,7 @@ def test_update_with_explicit_tag(tmp_data):
             updater.docker_service, "recreate_container", return_value={"success": True}
         ) as recreate,
         patch.object(updater, "send_message"),
+        patch.object(updater.docker_service, "prune_dangling_images") as prune,
     ):
         container = get_container.return_value
         container.attrs = {"Config": {"Image": "registry.example:5000/team/app:latest"}}
@@ -82,6 +91,7 @@ def test_update_with_explicit_tag(tmp_data):
         failed = client.post("/api/update/demo", json=payload)
         assert failed.json()["status"] == "failed"
         recreate.assert_not_called()
+        prune.assert_not_called()
 
         pull.reset_mock(side_effect=True)
         pull.return_value = "sha256:same"
@@ -90,4 +100,5 @@ def test_update_with_explicit_tag(tmp_data):
         assert response.json()["status"] == "updated"
         pull.assert_called_once_with(target)
         recreate.assert_called_once_with("demo", image=target)
+        prune.assert_called_once_with()
         assert db.get_monitor("demo") is None

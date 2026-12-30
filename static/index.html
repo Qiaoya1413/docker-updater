@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Docker 自动更新</title>
-  <link rel="stylesheet" href="/static/css/app.css" />
+  <link rel="stylesheet" href="/static/css/app.css?v=__ASSET_VERSION__" />
 </head>
 <body>
   <div id="toast-root"></div>
@@ -159,7 +159,7 @@
             <input id="set-upgrade-tags" type="checkbox" checked />默认策略：版本号 tag 自动升到仓库最新（如 1.1.24 → 更新版；非 semver 可在容器行选“按最新时间”）
           </label>
           <label class="check">
-            <input id="set-prune" type="checkbox" /> 更新后清理悬空镜像
+            <input id="set-prune" type="checkbox" /> 更新成功后清理悬空镜像（无标签且未被容器使用）
           </label>
           <label>新密码（可选）
             <input id="set-pass" type="password" minlength="6" autocomplete="new-password" />
@@ -186,6 +186,6 @@
     </div>
   </div>
 
-  <script src="/static/js/app.js"></script>
+  <script src="/static/js/app.js?v=__ASSET_VERSION__"></script>
 </body>
 </html>
